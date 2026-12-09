@@ -19,7 +19,7 @@ export default function PreviewModal({ doc, onClose, onDownload, onAccessDenied 
       setLoading(true);
       setError('');
       try {
-        const { blob, contentType } = await fetchProtectedBlob(`/api/documents/${doc.id}/view`);
+        const { blob, contentType } = await fetchProtectedBlob(`/documents/${doc.id}/view`);
         if (!active) return;
 
         setMimeType(contentType || doc.mimeType);

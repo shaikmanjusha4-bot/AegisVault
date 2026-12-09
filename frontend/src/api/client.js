@@ -1,4 +1,13 @@
-const API_BASE = '/api';
+const API_ORIGIN = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+const API_BASE = API_ORIGIN ? `${API_ORIGIN}/api` : '/api';
+
+export function buildApiUrl(path) {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  if (normalizedPath === '/api' || normalizedPath.startsWith('/api/')) {
+    return `${API_ORIGIN}${normalizedPath}`;
+  }
+  return `${API_BASE}${normalizedPath}`;
+}
 
 async function request(path, options = {}) {
   const config = {
@@ -10,7 +19,7 @@ async function request(path, options = {}) {
     },
   };
 
-  const response = await fetch(`${API_BASE}${path}`, config);
+  const response = await fetch(buildApiUrl(path), config);
   const contentType = response.headers.get('content-type') || '';
   const data = contentType.includes('application/json')
     ? await response.json()
@@ -56,8 +65,8 @@ export const api = {
   listDocumentAuditLogs: (docId) => request(`/audit/documents/${docId}`),
 };
 
-export async function fetchProtectedBlob(url) {
-  const response = await fetch(url, { credentials: 'include' });
+export async function fetchProtectedBlob(path) {
+  const response = await fetch(buildApiUrl(path), { credentials: 'include' });
   if (!response.ok) {
     let message = `Access denied (${response.status})`;
     try {

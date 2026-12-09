@@ -44,7 +44,7 @@ export default function Dashboard({ user, onLogout }) {
   async function handleDownload(doc) {
     setBannerError('');
     try {
-      const { blob } = await fetchProtectedBlob(`/api/documents/${doc.id}/download`);
+      const { blob } = await fetchProtectedBlob(`/documents/${doc.id}/download`);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
