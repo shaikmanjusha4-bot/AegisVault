@@ -10,12 +10,22 @@ export default function PreviewModal({ doc, onClose, onDownload, onAccessDenied 
   const [mimeType, setMimeType] = useState(doc.mimeType);
 
   const canDownloadFile = ['OWNER', 'ADMIN', 'DOWNLOAD'].includes(doc.accessLevel);
+  const isInlineSupported =
+    doc.mimeType?.startsWith('text/') ||
+    doc.mimeType === 'application/json' ||
+    doc.mimeType?.startsWith('image/') ||
+    doc.mimeType === 'application/pdf';
 
   useEffect(() => {
     let active = true;
     let createdUrl = '';
 
     async function loadPreview() {
+      if (!canDownloadFile && !isInlineSupported) {
+        setLoading(false);
+        return;
+      }
+
       setLoading(true);
       setError('');
       try {
@@ -53,7 +63,7 @@ export default function PreviewModal({ doc, onClose, onDownload, onAccessDenied 
         URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [doc.id, doc.mimeType, onAccessDenied]);
+  }, [doc.id, doc.mimeType, canDownloadFile, isInlineSupported, onAccessDenied]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
@@ -86,7 +96,12 @@ export default function PreviewModal({ doc, onClose, onDownload, onAccessDenied 
           </div>
         </div>
 
-        <div className="flex-1 overflow-auto p-6 bg-warm-50 flex items-center justify-center min-h-[320px]">
+        <div
+          className="flex-1 overflow-auto p-6 bg-warm-50 flex items-center justify-center min-h-[320px]"
+          onContextMenu={(e) => {
+            if (!canDownloadFile) e.preventDefault();
+          }}
+        >
           {loading ? (
             <p className="text-sm text-slate-500">Verifying server-side permissions &amp; streaming...</p>
           ) : error ? (
@@ -96,18 +111,25 @@ export default function PreviewModal({ doc, onClose, onDownload, onAccessDenied 
               <p className="text-sm text-red-700">{error}</p>
             </div>
           ) : textContent !== '' ? (
-            <pre className="w-full h-full max-h-[65vh] overflow-auto bg-white border border-warm-300 rounded-xl p-5 text-xs sm:text-sm font-mono text-slate-800 whitespace-pre-wrap">
+            <pre
+              className={`w-full h-full max-h-[65vh] overflow-auto bg-white border border-warm-300 rounded-xl p-5 text-xs sm:text-sm font-mono text-slate-800 whitespace-pre-wrap ${
+                !canDownloadFile ? 'select-none' : ''
+              }`}
+            >
               {textContent}
             </pre>
           ) : mimeType.startsWith('image/') && blobUrl ? (
             <img
               src={blobUrl}
               alt={doc.title}
-              className="max-h-[68vh] rounded-xl border border-warm-300 shadow-sm object-contain"
+              draggable={canDownloadFile}
+              className={`max-h-[68vh] rounded-xl border border-warm-300 shadow-sm object-contain ${
+                !canDownloadFile ? 'select-none' : ''
+              }`}
             />
           ) : mimeType === 'application/pdf' && blobUrl ? (
             <iframe
-              src={blobUrl}
+              src={!canDownloadFile ? `${blobUrl}#toolbar=0&navpanes=0&scrollbar=1` : blobUrl}
               title={doc.title}
               className="w-full h-[68vh] rounded-xl border border-warm-300 bg-white"
             />

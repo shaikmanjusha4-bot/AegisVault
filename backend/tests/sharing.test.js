@@ -118,4 +118,85 @@ describe('Stage 3: Sharing, Permissions & Immediate Revocation', () => {
     await admin.agent.delete(`/api/documents/${doc.id}`).expect(200);
     await owner.agent.get(`/api/documents/${doc.id}`).expect(404);
   });
+
+  test('denies VIEW-only download, prevents /view download bypass for DOCX, and enforces DOWNLOAD vs downgrade', async () => {
+    const owner = await registerUser('Doc Owner 2', 'owner-perm@example.com');
+    const recipient = await registerUser('Recipient 2', 'recipient-perm@example.com');
+    const stranger = await registerUser('Stranger 2', 'stranger-perm@example.com');
+
+    // Upload a previewable text/plain document and a non-inline DOCX document
+    const txtDoc = await uploadDoc(owner.agent, 'Previewable Spec');
+    const docxUpload = await owner.agent
+      .post('/api/documents')
+      .field('title', 'Binary Report')
+      .attach('file', Buffer.from('PK-docx-binary-content', 'utf8'), {
+        filename: 'report.docx',
+        contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      })
+      .expect(201);
+    const docxDoc = docxUpload.body.document;
+
+    // Grant VIEW permission on both documents
+    await owner.agent
+      .post(`/api/documents/${txtDoc.id}/shares`)
+      .send({ email: recipient.user.email, permission: 'VIEW' })
+      .expect(200);
+    await owner.agent
+      .post(`/api/documents/${docxDoc.id}/shares`)
+      .send({ email: recipient.user.email, permission: 'VIEW' })
+      .expect(200);
+
+    // VIEW user can preview text/plain inline (without attachment/filename download hint)
+    const viewTxtRes = await recipient.agent.get(`/api/documents/${txtDoc.id}/view`).expect(200);
+    expect(viewTxtRes.headers['content-disposition']).toBe('inline');
+
+    // VIEW user is strictly denied /download on both docs
+    const denyTxt = await recipient.agent.get(`/api/documents/${txtDoc.id}/download`).expect(403);
+    expect(denyTxt.body.error).toContain('download permission required');
+    await recipient.agent.get(`/api/documents/${docxDoc.id}/download`).expect(403);
+
+    // VIEW user cannot bypass download restriction via /view on non-inline DOCX format
+    await recipient.agent.get(`/api/documents/${docxDoc.id}/view`).expect(403);
+
+    // Stranger & unauthenticated users are blocked
+    await stranger.agent.get(`/api/documents/${txtDoc.id}/download`).expect(403);
+    await request(app).get(`/api/documents/${txtDoc.id}/download`).expect(401);
+
+    // Upgrade recipient to DOWNLOAD on both documents
+    await owner.agent
+      .post(`/api/documents/${txtDoc.id}/shares`)
+      .send({ email: recipient.user.email, permission: 'DOWNLOAD' })
+      .expect(200);
+    await owner.agent
+      .post(`/api/documents/${docxDoc.id}/shares`)
+      .send({ email: recipient.user.email, permission: 'DOWNLOAD' })
+      .expect(200);
+
+    const dlTxtRes = await recipient.agent.get(`/api/documents/${txtDoc.id}/download`).expect(200);
+    expect(dlTxtRes.headers['content-disposition']).toContain('attachment');
+    const dlDocxRes = await recipient.agent.get(`/api/documents/${docxDoc.id}/download`).expect(200);
+    expect(dlDocxRes.headers['content-disposition']).toContain('attachment');
+
+    // Downgrade back to VIEW -> /download immediately denied again
+    await owner.agent
+      .post(`/api/documents/${txtDoc.id}/shares`)
+      .send({ email: recipient.user.email, permission: 'VIEW' })
+      .expect(200);
+    await recipient.agent.get(`/api/documents/${txtDoc.id}/download`).expect(403);
+
+    // Revoke access -> both /view and /download denied
+    await owner.agent
+      .delete(`/api/documents/${txtDoc.id}/shares/${recipient.user.id}`)
+      .expect(200);
+    await recipient.agent.get(`/api/documents/${txtDoc.id}/view`).expect(403);
+    await recipient.agent.get(`/api/documents/${txtDoc.id}/download`).expect(403);
+
+    // Verify audit log recorded the denied download attempt
+    const auditRes = await owner.agent.get(`/api/audit/documents/${txtDoc.id}`).expect(200);
+    expect(
+      auditRes.body.logs.some(
+        (l) => l.action === 'DOC_ACCESS_DENIED' && l.actorEmail === recipient.user.email
+      )
+    ).toBe(true);
+  });
 });

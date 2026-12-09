@@ -47,15 +47,29 @@ function uploadBufferToGridFS(bucket, buffer, filename, metadata) {
   });
 }
 
-function streamGridFSFile(req, res, next, document, disposition) {
+const VALID_INLINE_PREVIEW_MIME_TYPES = new Set([
+  'application/pdf',
+  'text/plain',
+  'text/csv',
+  'application/json',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+]);
+
+function streamGridFSFile(req, res, next, document, disposition, includeFilename = true) {
   const bucket = getGridFSBucket();
   const safeName = sanitizeFilename(document.originalFilename);
 
   res.setHeader('Content-Type', document.mimeType);
-  res.setHeader(
-    'Content-Disposition',
-    `${disposition}; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
-  );
+  if (disposition === 'inline' && !includeFilename) {
+    res.setHeader('Content-Disposition', 'inline');
+  } else {
+    res.setHeader(
+      'Content-Disposition',
+      `${disposition}; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
+    );
+  }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.setHeader('Pragma', 'no-cache');
@@ -246,6 +260,24 @@ router.get('/:id/view', async (req, res, next) => {
       return res.status(403).json({ error: 'Forbidden: view permission required' });
     }
 
+    // Prevent VIEW-only users from using /view on non-inline binary formats (e.g. DOCX/XLSX)
+    // where browsers trigger an automatic file download instead of inline preview.
+    if (
+      access.accessLevel === 'VIEW' &&
+      !VALID_INLINE_PREVIEW_MIME_TYPES.has(access.document.mimeType)
+    ) {
+      await logDocumentEvent(
+        req,
+        access.document,
+        'DOC_ACCESS_DENIED',
+        'DENIED',
+        `Denied inline view for non-previewable format (${access.document.mimeType}) with VIEW-only access`
+      );
+      return res.status(403).json({
+        error: 'Forbidden: this file format requires DOWNLOAD permission to open',
+      });
+    }
+
     await logDocumentEvent(
       req,
       access.document,
@@ -254,7 +286,8 @@ router.get('/:id/view', async (req, res, next) => {
       `Viewed document with ${access.accessLevel} access`
     );
 
-    return streamGridFSFile(req, res, next, access.document, 'inline');
+    const includeFilename = access.accessLevel !== 'VIEW';
+    return streamGridFSFile(req, res, next, access.document, 'inline', includeFilename);
   } catch (err) {
     return next(err);
   }
